@@ -1,7 +1,7 @@
 -- Estou bem — alertas Web Push (notificações no telemóvel)
 -- Idempotente: pode ser executada mais do que uma vez sem duplicar objetos.
 -- Executar depois de 202612170001_estou_bem.sql.
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 -- Token temporário para a pessoa de confiança ativar notificações logo após
 -- aceitar o convite. Guardamos só o hash e uma expiração curta; o token é
@@ -55,22 +55,22 @@ create or replace function public.respond_contact_invite(invite_token text, acce
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  token_hash text := encode(digest(invite_token, 'sha256'), 'hex');
+  token_hash text := encode(extensions.digest(invite_token, 'sha256'), 'hex');
   push_token text;
   contact_row public.contacts%rowtype;
 begin
   if accepted then
-    push_token := encode(gen_random_bytes(32), 'hex');
+    push_token := encode(extensions.gen_random_bytes(32), 'hex');
   end if;
   update public.contacts
      set consent_status = case when accepted then 'accepted' else 'declined' end,
          consented_at = case when accepted then now() else null end,
          consent_token_hash = null,
          push_token_hash = case when accepted
-           then encode(digest(push_token, 'sha256'), 'hex') else null end,
+           then encode(extensions.digest(push_token, 'sha256'), 'hex') else null end,
          push_token_expires_at = case when accepted
            then now() + interval '30 minutes' else null end
    where consent_token_hash = token_hash
@@ -99,10 +99,10 @@ create or replace function public.save_contact_push_subscription(
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  token_hash text := encode(digest(push_token, 'sha256'), 'hex');
+  token_hash text := encode(extensions.digest(push_token, 'sha256'), 'hex');
   target_contact uuid;
 begin
   update public.contacts

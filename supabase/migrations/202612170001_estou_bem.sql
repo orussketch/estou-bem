@@ -1,5 +1,5 @@
 -- Estou bem — esquema inicial (Supabase/Postgres)
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -76,10 +76,10 @@ create or replace function public.respond_contact_invite(invite_token text, acce
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  token_hash text := encode(digest(invite_token, 'sha256'), 'hex');
+  token_hash text := encode(extensions.digest(invite_token, 'sha256'), 'hex');
   changed int;
 begin
   update public.contacts
