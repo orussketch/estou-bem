@@ -1,6 +1,6 @@
 # Estou bem — primeira versão pública gratuita (MVP)
 
-Rede de segurança para quem vive sozinho: uma confirmação diária com um toque, lembretes primeiro à própria pessoa e, só depois da tolerância, aviso discreto a até duas pessoas de confiança que tenham aceitado o convite.
+Rede de segurança para quem vive sozinho: uma confirmação diária com um toque, lembretes primeiro à própria pessoa e, só depois da tolerância, aviso discreto a até duas pessoas de confiança que tenham aceitado o pedido na conta delas.
 
 > **Estado atual:** pacote de código pronto para testar e publicar. **Não está online**, não tem contas criadas e não envia alertas reais enquanto não for configurado.
 >
@@ -11,7 +11,7 @@ Rede de segurança para quem vive sozinho: uma confirmação diária com um toqu
 - PWA instalável no telemóvel (site que se guarda no ecrã principal), mobile-first e acessível.
 - Interface em português de Portugal, botão grande e estados do dia.
 - Hora limite, lembrete, tolerância, pausa e histórico.
-- Até 2 pessoas de confiança, por ordem, com convite e consentimento.
+- Até 2 pessoas de confiança, por ordem, com conta própria e consentimento: o dono adiciona nome+email, a pessoa cria conta com esse email e aceita/recusa o pedido dentro da conta. Sem links de convite.
 - **Modo demonstração local** sem contas: dados só no browser, sem alertas reais.
 - Integração preparada com Supabase (login por link de email, base de dados e RLS).
 - SQL/migração em `supabase/migrations/`.
@@ -52,7 +52,7 @@ Não partilhes palavras-passe. As chaves secretas vão apenas nos painéis de va
 ### 1) Supabase
 
 1. Criar projeto gratuito, preferindo uma região europeia se disponível.
-2. Abrir **SQL Editor** e executar, por ordem, `supabase/migrations/202612170001_estou_bem.sql`, `supabase/migrations/202612170002_web_push.sql` e `supabase/migrations/202612170003_fix_pgcrypto.sql` (a segunda e a terceira são idempotentes). Em instalações que já executaram a 001 e a 002, executar apenas a 003, que corrige o uso do `pgcrypto` no schema `extensions` do Supabase.
+2. Abrir **SQL Editor** e executar, por ordem, `supabase/migrations/202612170001_estou_bem.sql`, `supabase/migrations/202612170002_web_push.sql`, `supabase/migrations/202612170003_fix_pgcrypto.sql` e `supabase/migrations/202612170004_contas_confianca.sql` (a 002–004 são idempotentes). Em instalações existentes, executar apenas as migrations ainda não executadas; a 004 passa as pessoas de confiança para contas próprias, preserva contactos aceites antigos e remove o fluxo anónimo por link/token.
 3. Em **Authentication → URL Configuration**, definir o URL do site publicado e URLs de redirecionamento permitidos.
 4. Em **Authentication → Providers → Email**, manter login por email/magic link.
 5. Copiar para `public/config.js` apenas:
@@ -119,7 +119,7 @@ Os planos mudam; confirmar sempre nas páginas oficiais antes de lançar.
 - [ ] Publicar em endereço gratuito, ainda sem divulgar.
 - [ ] Criar conta de teste e confirmar login por email.
 - [ ] Confirmar que um utilizador não vê dados de outro (RLS).
-- [ ] Adicionar contacto de teste e aceitar/recusar convite.
+- [ ] Adicionar pessoa de teste (nome+email), criar conta com esse email e aceitar/recusar o pedido na conta dela; confirmar estados «à espera que crie conta»/«à espera que aceite»/«aceitou»/«recusou» e que ela consegue deixar de ser pessoa de confiança.
 - [ ] Confirmar que contacto pendente/recusado nunca recebe alerta.
 - [ ] Testar lembrete, tolerância, 1.ª pessoa e 2.ª pessoa com horas curtas.
 - [ ] Testar pausa e confirmação depois da hora.
@@ -134,7 +134,7 @@ Os planos mudam; confirmar sempre nas páginas oficiais antes de lançar.
 - Sem localização permanente e sem publicidade.
 - Guardar só conta, definições, confirmações, contactos e eventos de alerta.
 - Consentimento explícito das pessoas de confiança.
-- Tokens de convite guardados apenas como hash SHA-256.
+- Pedidos de pessoa de confiança ligados ao email: só a conta com esse email pode aceitar/recusar (RPCs `security definer` baseadas em `auth.uid()`/email normalizado, sem expor emails alheios); o dono não consegue marcar um pedido como aceite pela API normal (trigger de proteção).
 - Endpoint de cron protegido por segredo.
 - Alertas idempotentes por utilizador/dia/etapa.
 - Rever retenção/apagamento de dados antes do lançamento.
@@ -155,10 +155,10 @@ tests/                  testes Node
 ## Notificações no telemóvel (Web Push)
 
 - **Utilizador:** depois de entrar, em “Notificações neste telemóvel”, tocar em **“Ativar notificações neste telemóvel”** e aceitar a permissão. Depois pode enviar uma **notificação de teste** para si próprio.
-- **Pessoa de confiança:** ao aceitar o convite, aparece o mesmo botão. O token para ativar é temporário (30 minutos) e de uso único; se expirar, é preciso um novo convite.
-- **iPhone:** as notificações só funcionam depois de adicionar o site ao ecrã principal e o abrir por esse ícone (iOS 16.4+). Antes de aceitar o convite, convém fazer esse passo.
+- **Pessoa de confiança:** cria conta com o email indicado pelo dono, aceita o pedido em “Pedidos para seres pessoa de confiança” e ativa as notificações na própria conta, com o mesmo botão, quando quiser. Sem links nem tokens temporários.
+- **iPhone:** as notificações só funcionam depois de adicionar o site ao ecrã principal e o abrir por esse ícone (iOS 16.4+). Convém fazer esse passo antes de ativar as notificações na conta.
 - **Android/Chrome:** funciona diretamente no browser, sem instalar.
-- Lembretes vão para as subscrições do utilizador; alertas `contact1`/`contact2` vão para as subscrições do contacto que aceitou. Email, se configurado, é canal adicional. Um evento só fica `sent` se pelo menos um canal enviar; sem canal disponível fica registado no resumo como `skipped_no_channel` e pode enviar mais tarde no mesmo dia se um canal surgir.
+- Lembretes vão para as subscrições do utilizador; alertas `contact1`/`contact2` vão para as subscrições da conta da pessoa de confiança que aceitou (`contact_user_id`), com fallback para subscrições antigas ligadas ao contacto. Email, se configurado, é canal adicional. Um evento só fica `sent` se pelo menos um canal enviar; sem canal disponível fica registado no resumo como `skipped_no_channel` e pode enviar mais tarde no mesmo dia se um canal surgir.
 - Subscrições expiradas (404/410 do serviço push) são apagadas automaticamente.
 - Implementação sem dependências: VAPID (RFC 8292) + encriptação aes128gcm (RFC 8291) em `src/web-push.mjs`, validada contra o vetor oficial da RFC nos testes.
 - Limitações: se a pessoa bloquear notificações, trocar de telemóvel/browser ou limpar dados do site, tem de ativar outra vez; notificações podem atrasar ou não ser vistas (não é serviço de emergência).
