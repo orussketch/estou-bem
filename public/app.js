@@ -145,8 +145,9 @@ function render(){
   $('displayName').value=state.profile.display_name||'';$('deadline').value=state.profile.deadline;
   $('reminderMinutes').value=state.profile.reminder_minutes;$('graceMinutes').value=state.profile.grace_minutes;
   $('pausedUntil').value=state.profile.paused_until||'';
-  $('contactsList').innerHTML=state.contacts.length?state.contacts.map(c=>`<div class="item"><div><strong>${c.priority}.ª — ${esc(c.name)}</strong><br><span class="muted">${esc(c.email)}</span></div><span class="pill">${consentLabel(c.consent_status)}</span><button class="danger" data-remove="${esc(c.id)}" type="button">Remover</button></div>`).join(''):'<p class="muted">Ainda não há pessoas de confiança.</p>';
+  $('contactsList').innerHTML=state.contacts.length?state.contacts.map(c=>`<div class="item"><div><strong>${c.priority}.ª — ${esc(c.name)}</strong><br><span class="muted">${esc(c.email)}</span></div><span class="pill">${consentLabel(c.consent_status)}</span>${['pending','declined'].includes(c.consent_status)?`<button class="secondary" data-new-invite="${esc(c.id)}" type="button">Gerar novo convite</button>`:''}<button class="danger" data-remove="${esc(c.id)}" type="button">Remover</button></div>`).join(''):'<p class="muted">Ainda não há pessoas de confiança.</p>';
   document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>removeContact(b.dataset.remove));
+  document.querySelectorAll('[data-new-invite]').forEach(b=>b.onclick=()=>regenerateInvite(b.dataset.newInvite,b));
   $('historyList').innerHTML=state.checkins.length?state.checkins.slice(0,14).map(c=>`<div class="item"><span>${esc(c.local_date)}</span><span class="pill">confirmado</span></div>`).join(''):'<p class="muted">Ainda não há confirmações registadas.</p>';
   if(typeof refreshPushUI==='function')refreshPushUI();
 }
@@ -192,10 +193,43 @@ $('contactForm').onsubmit=async e=>{
       await api('/rest/v1/contacts',{method:'POST',body:JSON.stringify({user_id:session.user.id,name:contact.name,email:contact.email,priority:contact.priority,consent_token_hash:await sha256(token)})});
       await loadReal();
     }else{state.contacts.push(contact);state.contacts.sort((a,b)=>a.priority-b.priority);saveDemo();}
-    $('inviteOutput').innerHTML=`<strong>Convite para enviares tu:</strong><br><a href="${esc(inviteUrl)}">${esc(inviteUrl)}</a><br><span class="muted">A pessoa só recebe alertas depois de abrir o link e aceitar. Na demonstração, o link é apenas ilustrativo.</span>`;
     e.target.reset();render();
+    await showInvite(inviteUrl);
   }catch(err){alert(err.message)}
 };
+
+async function showInvite(inviteUrl){
+  let copied=false;
+  try{await navigator.clipboard.writeText(inviteUrl);copied=true;}catch{}
+  $('inviteOutput').innerHTML=`<strong>Convite para enviares tu:</strong><br><a href="${esc(inviteUrl)}">${esc(inviteUrl)}</a><br><span class="muted">${copied?'Link copiado. ':''}A pessoa só recebe alertas depois de abrir o link e aceitar.${realMode?'':' Na demonstração, o link é apenas ilustrativo.'}</span>`;
+  $('inviteOutput').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+async function regenerateInvite(id,button){
+  const contact=state.contacts.find(c=>String(c.id)===String(id));
+  if(!contact)return;
+  if(button)button.disabled=true;
+  const token=randomToken();
+  const inviteUrl=`${location.origin}${location.pathname}?invite=${token}`;
+  try{
+    if(realMode){
+      if(!session)throw new Error('Entra primeiro com o teu email.');
+      const updated=await api(`/rest/v1/contacts?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.user.id)}`,{
+        method:'PATCH',
+        headers:{Prefer:'return=representation'},
+        body:JSON.stringify({consent_token_hash:await sha256(token),consent_status:'pending'})
+      });
+      if(!Array.isArray(updated)||updated.length!==1)throw new Error('Não foi possível gerar um novo convite para esta pessoa.');
+      await loadReal();
+    }else{
+      contact.consent_status='pending';saveDemo();
+    }
+    render();
+    await showInvite(inviteUrl);
+  }catch(e){
+    alert(/sessão expirou|Entra primeiro/.test(e.message)?e.message:'Não foi possível gerar um novo convite. Verifica a ligação e tenta outra vez.');
+    render();
+  }
+}
 
 async function removeContact(id){
   const contact=state.contacts.find(c=>String(c.id)===String(id));
