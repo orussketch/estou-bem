@@ -1,0 +1,17 @@
+name: Verificar prazos Estou bem
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar endpoint protegido
+        env:
+          CHECK_URL: ${{ secrets.ESTOU_BEM_CHECK_URL }}
+          CRON_SECRET: ${{ secrets.ESTOU_BEM_CRON_SECRET }}
+        run: |
+          test -n "$CHECK_URL"
+          test -n "$CRON_SECRET"
+          curl --fail --silent --show-error -H "x-cron-secret: $CRON_SECRET" "$CHECK_URL"
