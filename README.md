@@ -52,7 +52,7 @@ Não partilhes palavras-passe. As chaves secretas vão apenas nos painéis de va
 ### 1) Supabase
 
 1. Criar projeto gratuito, preferindo uma região europeia se disponível.
-2. Abrir **SQL Editor** e executar, por ordem, `supabase/migrations/202612170001_estou_bem.sql` e `supabase/migrations/202612170002_web_push.sql` (a segunda é idempotente).
+2. Abrir **SQL Editor** e executar, por ordem, `supabase/migrations/202612170001_estou_bem.sql`, `supabase/migrations/202612170002_web_push.sql` e `supabase/migrations/202612170003_fix_pgcrypto.sql` (a segunda e a terceira são idempotentes). Em instalações que já executaram a 001 e a 002, executar apenas a 003, que corrige o uso do `pgcrypto` no schema `extensions` do Supabase.
 3. Em **Authentication → URL Configuration**, definir o URL do site publicado e URLs de redirecionamento permitidos.
 4. Em **Authentication → Providers → Email**, manter login por email/magic link.
 5. Copiar para `public/config.js` apenas:
