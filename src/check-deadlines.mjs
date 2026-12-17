@@ -95,13 +95,17 @@ export async function runDeadlineCheck(now = new Date()) {
         continue;
       }
       const recipient = contact?.email || (!isContactStage ? profile.email : null);
-      // Canal push: subscrições do utilizador (lembretes) ou do contacto aceite.
-      // Se a migration push ainda não foi executada, segue só com email.
+      // Canal push: subscrições do utilizador (lembretes) ou da conta da
+      // pessoa de confiança aceite (contact_user_id), com fallback para
+      // subscrições antigas ligadas ao contacto. Se a migration push ainda
+      // não foi executada, segue só com email.
       let subscriptions = [];
       let pushAvailable = true;
       try {
         subscriptions = await listSubscriptions(sb,
-          isContactStage ? { contactId: contact.id } : { userId: profile.id });
+          isContactStage
+            ? { userId: contact.contact_user_id || null, contactId: contact.id }
+            : { userId: profile.id });
       } catch { pushAvailable = false; }
       const emailAvailable = Boolean(emailConfigured && recipient);
       if (!subscriptions.length && !emailAvailable) {

@@ -52,9 +52,25 @@ export async function getOrCreateVapidKeys(sb) {
   return stored[0].value;
 }
 
+// Subscrições de uma conta (userId) e/ou de um contacto antigo (contactId,
+// fluxo anterior à conta da pessoa de confiança). Sem duplicar endpoints:
+// a mesma subscrição pode ter sido transferida para a conta ao ativar.
 export async function listSubscriptions(sb, { userId = null, contactId = null } = {}) {
-  const filter = userId ? `user_id=eq.${userId}` : `contact_id=eq.${contactId}`;
-  return sb(`/rest/v1/push_subscriptions?${filter}&select=id,endpoint,p256dh,auth&order=updated_at.desc`);
+  const queries = [];
+  if (userId) queries.push(`user_id=eq.${userId}`);
+  if (contactId) queries.push(`contact_id=eq.${contactId}`);
+  if (!queries.length) return [];
+  const seen = new Set();
+  const subscriptions = [];
+  for (const filter of queries) {
+    const rows = await sb(`/rest/v1/push_subscriptions?${filter}&select=id,endpoint,p256dh,auth&order=updated_at.desc`);
+    for (const row of rows || []) {
+      if (seen.has(row.endpoint)) continue;
+      seen.add(row.endpoint);
+      subscriptions.push(row);
+    }
+  }
+  return subscriptions;
 }
 
 // Envia para todas as subscrições dadas. Apaga as expiradas (404/410) e
