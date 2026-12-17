@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#176b4d">
+  <meta name="description" content="Confirmação diária simples para quem vive sozinho, com pessoas de confiança.">
+  <title>Estou bem</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Saltar para o conteúdo</a>
+  <header class="topbar">
+    <div class="brand"><span aria-hidden="true">✓</span><strong>Estou bem</strong></div>
+    <span id="modeBadge" class="badge">Demonstração local</span>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="todayTitle">
+      <p class="eyebrow">Confirmação diária</p>
+      <h1 id="todayTitle">Como estás hoje?</h1>
+      <p id="statusText" class="status" role="status" aria-live="polite">A carregar…</p>
+      <button id="checkinButton" class="checkin" type="button">Estou bem</button>
+      <p id="checkinMeta" class="muted"></p>
+      <div id="demoNotice" class="notice">
+        <strong>Modo demonstração:</strong> os dados ficam apenas neste telemóvel/browser e
+        <strong>não são enviados alertas reais</strong>. Serve para testar sem contas nem custos.
+      </div>
+      <div id="invitePanel" class="notice hidden"></div>
+    </section>
+
+    <section class="card" aria-labelledby="accountTitle">
+      <h2 id="accountTitle">Conta</h2>
+      <p id="accountText">Na demonstração não precisas de conta. Na versão publicada, a entrada é por link enviado para o email, sem palavra-passe.</p>
+      <form id="loginForm" class="inline-form hidden">
+        <label>Email <input id="loginEmail" type="email" autocomplete="email" required></label>
+        <button type="submit">Enviar link de entrada</button>
+      </form>
+      <button id="logoutButton" class="secondary hidden" type="button">Terminar sessão</button>
+    </section>
+
+    <section class="card" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">O meu ritmo</h2>
+      <form id="settingsForm" class="grid">
+        <label>Nome a mostrar nos avisos
+          <input id="displayName" autocomplete="name" maxlength="80" placeholder="O teu nome">
+        </label>
+        <label>Hora limite
+          <input id="deadline" type="time" required>
+        </label>
+        <label>Lembrar-me antes (minutos)
+          <input id="reminderMinutes" type="number" min="0" max="720" step="5" required>
+        </label>
+        <label>Tolerância depois da hora (minutos)
+          <input id="graceMinutes" type="number" min="0" max="720" step="5" required>
+        </label>
+        <label>Pausa até (férias, hospital…)
+          <input id="pausedUntil" type="date">
+        </label>
+        <button type="submit">Guardar definições</button>
+      </form>
+      <p class="muted">Primeiro recebes lembretes. Só depois da tolerância é que a primeira pessoa de confiança é avisada; a segunda entra mais tarde.</p>
+    </section>
+
+    <section class="card" aria-labelledby="contactsTitle">
+      <h2 id="contactsTitle">Pessoas de confiança</h2>
+      <p>Até duas pessoas, por ordem. Ninguém recebe alertas sem aceitar o convite.</p>
+      <div id="contactsList" class="list"></div>
+      <form id="contactForm" class="grid">
+        <label>Nome <input id="contactName" required maxlength="80"></label>
+        <label>Email <input id="contactEmail" type="email" required autocomplete="email"></label>
+        <label>Ordem
+          <select id="contactPriority"><option value="1">1.ª pessoa</option><option value="2">2.ª pessoa</option></select>
+        </label>
+        <button type="submit">Adicionar e preparar convite</button>
+      </form>
+      <p id="inviteOutput" class="invite" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-labelledby="historyTitle">
+      <h2 id="historyTitle">Histórico</h2>
+      <div id="historyList" class="list"></div>
+    </section>
+
+    <section class="card" aria-labelledby="howTitle">
+      <h2 id="howTitle">Como funciona</h2>
+      <ol>
+        <li>Todos os dias tocas em <strong>“Estou bem”</strong>.</li>
+        <li>Se faltar a confirmação, primeiro recebes lembretes.</li>
+        <li>Depois da tolerância, a 1.ª pessoa de confiança recebe um aviso discreto.</li>
+        <li>Se continuar sem resposta, entra a 2.ª pessoa.</li>
+      </ol>
+      <p><strong>Não é um serviço de emergência.</strong> Em emergência, liga <a href="tel:112">112</a>.</p>
+      <p><a href="privacidade.html">Privacidade</a> · <a href="termos.html">Termos</a></p>
+    </section>
+  </main>
+
+  <footer>Sem publicidade. Sem localização permanente. Guardar só o mínimo necessário.</footer>
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
