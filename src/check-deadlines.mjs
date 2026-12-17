@@ -1,4 +1,5 @@
 import { computeState, dueStages, alertMessage } from './escalation.mjs';
+import { listSubscriptions, sendPushToSubscriptions } from './push-service.mjs';
 
 const env = process.env;
 const configured = Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
@@ -86,11 +87,29 @@ export async function runDeadlineCheck(now = new Date()) {
     const contacts = await sb(`/rest/v1/contacts?user_id=eq.${profile.id}&consent_status=eq.accepted&select=*&order=priority.asc`);
 
     for (const stage of stages) {
+      const isContactStage = stage === 'contact1' || stage === 'contact2';
       const contact = stage === 'contact1' ? contacts.find(c => c.priority === 1)
         : stage === 'contact2' ? contacts.find(c => c.priority === 2) : null;
-      const recipient = contact?.email || ((stage === 'reminder' || stage === 'grace') ? profile.email : null);
-      if (!recipient) {
+      if (isContactStage && !contact) {
         summary.actions.push({ user: profile.id, stage, status: 'skipped_no_recipient_or_consent' });
+        continue;
+      }
+      const recipient = contact?.email || (!isContactStage ? profile.email : null);
+      // Canal push: subscrições do utilizador (lembretes) ou do contacto aceite.
+      // Se a migration push ainda não foi executada, segue só com email.
+      let subscriptions = [];
+      let pushAvailable = true;
+      try {
+        subscriptions = await listSubscriptions(sb,
+          isContactStage ? { contactId: contact.id } : { userId: profile.id });
+      } catch { pushAvailable = false; }
+      const emailAvailable = Boolean(emailConfigured && recipient);
+      if (!subscriptions.length && !emailAvailable) {
+        // Sem canal: não reserva evento, para enviar se um canal surgir hoje.
+        summary.actions.push({
+          user: profile.id, stage,
+          status: pushAvailable ? 'skipped_no_channel' : 'skipped_push_unavailable_no_email'
+        });
         continue;
       }
       // Reserva idempotente: se já existir evento para este dia/etapa, não repete.
@@ -106,12 +125,32 @@ export async function runDeadlineCheck(now = new Date()) {
       const event = inserted[0];
       try {
         const msg = alertMessage({ stage, name: profile.display_name || 'A pessoa', deadline: String(profile.deadline_time).slice(0, 5), appUrl: env.APP_URL || '' });
-        const result = await sendEmail(recipient, msg.subject, msg.text);
+        let pushResult = { attempted: 0, sent: 0, removed: 0, failed: 0 };
+        if (subscriptions.length) {
+          try {
+            pushResult = await sendPushToSubscriptions(sb, subscriptions, {
+              title: msg.subject, body: msg.text,
+              url: env.APP_URL || '/', tag: `estou-bem-${stage}-${state.localDate}`
+            }, { env, urgency: isContactStage ? 'high' : 'normal' });
+          } catch { pushResult.failed = subscriptions.length; }
+        }
+        let emailStatus = 'sem_email';
+        if (emailAvailable) {
+          try {
+            const emailResult = await sendEmail(recipient, msg.subject, msg.text);
+            emailStatus = emailResult.status;
+          } catch { emailStatus = 'failed'; }
+        }
+        const sent = pushResult.sent > 0 || emailStatus === 'sent';
+        const status = sent ? 'sent' : 'failed';
+        const detail = `push: ${pushResult.sent}/${pushResult.attempted} enviados`
+          + (pushResult.removed ? `, ${pushResult.removed} subscrições expiradas removidas` : '')
+          + `; email: ${emailStatus}`;
         await sb(`/rest/v1/alert_events?id=eq.${event.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ status: result.status, detail: result.detail, sent_at: result.status === 'sent' ? new Date().toISOString() : null })
+          body: JSON.stringify({ status, detail, sent_at: sent ? new Date().toISOString() : null })
         });
-        summary.actions.push({ user: profile.id, stage, status: result.status });
+        summary.actions.push({ user: profile.id, stage, status, push: pushResult, email: emailStatus });
       } catch (error) {
         await sb(`/rest/v1/alert_events?id=eq.${event.id}`, {
           method: 'PATCH', body: JSON.stringify({ status: 'failed', detail: String(error.message).slice(0, 500) })
