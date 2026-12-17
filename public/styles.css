@@ -21,3 +21,5 @@ input,select{font:inherit;padding:.8rem;border:1px solid #b9c9bf;border-radius:1
 footer{text-align:center;color:var(--muted);padding:0 1rem 2rem}a{color:var(--green2)}
 @media(min-width:640px){.grid{grid-template-columns:1fr 1fr}.grid button{grid-column:1/-1}.inline-form{grid-template-columns:1fr auto;align-items:end}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+.button-row{display:flex;flex-wrap:wrap;gap:.7rem}

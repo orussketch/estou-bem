@@ -69,6 +69,7 @@ function render(){
   $('contactsList').innerHTML=state.contacts.length?state.contacts.map(c=>`<div class="item"><div><strong>${c.priority}.ª — ${esc(c.name)}</strong><br><span class="muted">${esc(c.email)}</span></div><span class="pill">${consentLabel(c.consent_status)}</span><button class="danger" data-remove="${esc(c.id)}" type="button">Remover</button></div>`).join(''):'<p class="muted">Ainda não há pessoas de confiança.</p>';
   document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>removeContact(b.dataset.remove));
   $('historyList').innerHTML=state.checkins.length?state.checkins.slice(0,14).map(c=>`<div class="item"><span>${esc(c.local_date)}</span><span class="pill">confirmado</span></div>`).join(''):'<p class="muted">Ainda não há confirmações registadas.</p>';
+  if(typeof refreshPushUI==='function')refreshPushUI();
 }
 const consentLabel=s=>({pending:'convite pendente',accepted:'aceitou',declined:'recusou',revoked:'revogado'}[s]||s);
 
@@ -141,13 +142,120 @@ async function handleAuthCallback(){
   session={access_token,user};localStorage.setItem('estou-bem-session',JSON.stringify(session));
   history.replaceState(null,'',location.pathname+location.search);
 }
+const pushSupported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const urlBase64ToUint8Array=s=>{const pad='='.repeat((4-s.length%4)%4);const raw=atob((s+pad).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))};
+
+async function pushApi(body,auth=false){
+  const headers={'Content-Type':'application/json'};
+  if(auth&&session?.access_token)headers.Authorization=`Bearer ${session.access_token}`;
+  const res=await fetch('/.netlify/functions/push',{method:'POST',headers,body:JSON.stringify(body)});
+  const data=await res.json().catch(()=>null);
+  if(!res.ok||!data?.ok)throw new Error(data?.error||'Não foi possível ligar as notificações. Tenta outra vez.');
+  return data;
+}
+async function currentSubscription(){
+  if(!pushSupported())return null;
+  const reg=await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+async function enablePush(kind,pushToken=null){
+  if(!realMode)throw new Error('Na demonstração não há notificações reais.');
+  if(!pushSupported()){
+    if(isIOS()&&!isStandalone())throw new Error('No iPhone, adiciona primeiro o «Estou bem» ao ecrã principal e abre-o por esse ícone.');
+    throw new Error('Este browser não aceita notificações. Tenta no Chrome (Android) ou adiciona ao ecrã principal (iPhone).');
+  }
+  if(kind==='user'&&!session)throw new Error('Entra primeiro com o teu email.');
+  const permission=await Notification.requestPermission();
+  if(permission!=='granted')throw new Error('As notificações ficaram bloqueadas. Podes permiti-las nas definições do browser/telemóvel.');
+  const keyRes=await fetch('/.netlify/functions/push?action=public-key');
+  const keyData=await keyRes.json().catch(()=>null);
+  if(!keyRes.ok||!keyData?.publicKey)throw new Error('O servidor de notificações ainda não está pronto. Tenta mais tarde.');
+  const reg=await navigator.serviceWorker.ready;
+  const options={userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(keyData.publicKey)};
+  let subscription;
+  try{subscription=await reg.pushManager.subscribe(options)}
+  catch{
+    const old=await reg.pushManager.getSubscription();
+    if(old)await old.unsubscribe();
+    subscription=await reg.pushManager.subscribe(options);
+  }
+  if(kind==='contact')await pushApi({action:'subscribe-contact',pushToken,subscription:subscription.toJSON()});
+  else await pushApi({action:'subscribe-user',subscription:subscription.toJSON()},true);
+  return subscription;
+}
+let pushUiBusy=false;
+async function refreshPushUI(){
+  const status=$('pushStatus'),enable=$('enablePushButton'),test=$('testPushButton');
+  if(!status||pushUiBusy)return;
+  if(!realMode){status.textContent='Na demonstração não há notificações reais.';enable.disabled=true;test.classList.add('hidden');return;}
+  if(!pushSupported()){
+    status.textContent=isIOS()&&!isStandalone()
+      ?'No iPhone, adiciona primeiro o «Estou bem» ao ecrã principal e abre-o por esse ícone. Depois volta aqui para ativar.'
+      :'Este browser não aceita notificações.';
+    enable.disabled=true;test.classList.add('hidden');return;
+  }
+  if(Notification.permission==='denied'){
+    status.textContent='As notificações estão bloqueadas para este site. Podes permiti-las nas definições do browser/telemóvel.';
+    enable.disabled=true;test.classList.add('hidden');return;
+  }
+  if(!session){
+    status.textContent='Entra primeiro com o teu email para ativar os lembretes neste telemóvel.';
+    enable.disabled=true;test.classList.add('hidden');return;
+  }
+  const subscription=await currentSubscription().catch(()=>null);
+  if(subscription){
+    status.textContent='Notificações ativas neste telemóvel.';
+    enable.textContent='Notificações ativas ✓';enable.disabled=true;
+    test.classList.remove('hidden');
+  }else{
+    status.textContent='Ainda não ativaste notificações neste telemóvel.';
+    enable.textContent='Ativar notificações neste telemóvel';enable.disabled=false;
+    test.classList.add('hidden');
+  }
+}
+$('enablePushButton').onclick=async()=>{
+  pushUiBusy=true;$('enablePushButton').disabled=true;$('pushStatus').textContent='A ativar… aceita o pedido de permissão do telemóvel.';
+  try{await enablePush('user');$('pushStatus').textContent='Notificações ativas neste telemóvel. Envia um teste para confirmares.';}
+  catch(e){$('pushStatus').textContent=e.message}
+  pushUiBusy=false;refreshPushUI();
+};
+$('testPushButton').onclick=async()=>{
+  $('testPushButton').disabled=true;
+  try{await pushApi({action:'test'},true);$('pushStatus').textContent='Teste enviado. Deve aparecer já neste telemóvel.';}
+  catch(e){$('pushStatus').textContent=e.message}
+  $('testPushButton').disabled=false;
+};
+
 async function handleInvite(){
   const token=new URLSearchParams(location.search).get('invite'); if(!token)return;
   const panel=$('invitePanel');panel.classList.remove('hidden');
-  panel.innerHTML=`<strong>Convite de pessoa de confiança</strong><p>Alguém quer que recebas um aviso discreto se não confirmar que está bem. Só recebes avisos se aceitares. Podes pedir para seres removido/a a qualquer momento.</p><button id="acceptInvite" type="button">Aceito receber avisos</button> <button id="declineInvite" class="secondary" type="button">Não aceito</button>`;
+  panel.innerHTML=`<strong>Convite de pessoa de confiança</strong><p>Alguém quer que recebas um aviso discreto se não confirmar que está bem. Só recebes avisos se aceitares. Podes pedir para seres removido/a a qualquer momento.</p>${isIOS()&&!isStandalone()?'<p><strong>iPhone:</strong> antes de aceitares, adiciona o «Estou bem» ao ecrã principal (Partilhar → “Adicionar ao ecrã principal”), abre-o por esse ícone e volta a abrir este convite. Só assim consegues ativar as notificações.</p>':''}<button id="acceptInvite" type="button">Aceito receber avisos</button> <button id="declineInvite" class="secondary" type="button">Não aceito</button>`;
   const answer=async accepted=>{
     if(!realMode){panel.innerHTML='<strong>Demonstração:</strong> nenhum consentimento foi registado e nenhum alerta real será enviado.';return;}
-    try{await api('/rest/v1/rpc/respond_contact_invite',{method:'POST',body:JSON.stringify({invite_token:token,accepted})});panel.innerHTML=accepted?'<strong>Obrigado.</strong> Aceitaste receber avisos.':'<strong>Convite recusado.</strong> Não receberás avisos.';}
+    try{
+      const result=await api('/rest/v1/rpc/respond_contact_invite',{method:'POST',body:JSON.stringify({invite_token:token,accepted})});
+      history.replaceState(null,'',location.pathname);
+      if(result?.ok===false){panel.innerHTML='<strong>Este convite já foi usado ou já não é válido.</strong> Pede um novo convite a quem te convidou.';return;}
+      if(!accepted){panel.innerHTML='<strong>Convite recusado.</strong> Não receberás avisos.';return;}
+      const pushToken=result?.push_token;
+      panel.innerHTML=`<strong>Obrigado.</strong> Aceitaste receber avisos.
+        <p>Para receberes os avisos neste telemóvel, ativa as notificações agora${pushToken?' (o botão funciona durante 30 minutos)':''}. No iPhone, adiciona primeiro o «Estou bem» ao ecrã principal e abre-o por esse ícone.</p>
+        <div class="button-row"><button id="enableContactPush" type="button">Ativar notificações neste telemóvel</button></div>
+        <p id="contactPushStatus" class="muted" role="status" aria-live="polite"></p>`;
+      $('enableContactPush').onclick=async()=>{
+        $('enableContactPush').disabled=true;
+        $('contactPushStatus').textContent='A ativar… aceita o pedido de permissão do telemóvel.';
+        try{
+          await enablePush('contact',pushToken);
+          panel.innerHTML='<strong>Obrigado.</strong> Aceitaste receber avisos e as notificações estão ativas neste telemóvel.';
+        }catch(e){
+          $('contactPushStatus').textContent=e.message;
+          $('enableContactPush').disabled=false;
+        }
+      };
+    }
     catch(e){panel.textContent=e.message}
   };
   $('acceptInvite').onclick=()=>answer(true);$('declineInvite').onclick=()=>answer(false);
