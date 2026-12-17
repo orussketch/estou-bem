@@ -16,7 +16,8 @@ Rede de segurança para quem vive sozinho: uma confirmação diária com um toqu
 - Integração preparada com Supabase (login por link de email, base de dados e RLS).
 - SQL/migração em `supabase/migrations/`.
 - Função de verificação de prazos para Vercel (`api/`) ou Netlify (`netlify/functions/`).
-- Alertas por email através de Resend, apenas se configurado e apenas para contactos que aceitaram.
+- Alertas por **notificação no telemóvel (Web Push)**, sem serviço externo nem chaves para copiar: o servidor gera as chaves VAPID automaticamente e guarda-as numa tabela privada do Supabase.
+- Alertas por email (Mailjet/Brevo/Resend) apenas se configurado, como canal adicional, e apenas para contactos que aceitaram.
 - Workflow GitHub Actions para chamar a verificação de 15 em 15 minutos.
 - Rascunhos de privacidade e termos em linguagem simples.
 - Testes da lógica de escalada.
@@ -51,7 +52,7 @@ Não partilhes palavras-passe. As chaves secretas vão apenas nos painéis de va
 ### 1) Supabase
 
 1. Criar projeto gratuito, preferindo uma região europeia se disponível.
-2. Abrir **SQL Editor** e executar `supabase/migrations/202612170001_estou_bem.sql`.
+2. Abrir **SQL Editor** e executar, por ordem, `supabase/migrations/202612170001_estou_bem.sql` e `supabase/migrations/202612170002_web_push.sql` (a segunda é idempotente).
 3. Em **Authentication → URL Configuration**, definir o URL do site publicado e URLs de redirecionamento permitidos.
 4. Em **Authentication → Providers → Email**, manter login por email/magic link.
 5. Copiar para `public/config.js` apenas:
@@ -79,7 +80,7 @@ Variáveis secretas no alojamento (nomes em `.env.example`):
 | `RESEND_API_KEY` | Enviar email; sem isto fica em modo seco |
 | `ALERT_FROM_EMAIL` | Remetente verificado no fornecedor de email |
 
-Sem `RESEND_API_KEY`/`ALERT_FROM_EMAIL`, a função regista `dry_run` e **não envia nada**.
+Sem fornecedor de email configurado, os alertas seguem só por notificação push. `VAPID_SUBJECT` é opcional (contacto técnico do servidor push; por omissão usa `ALERT_FROM_EMAIL` ou `APP_URL`). Não é preciso criar nem copiar chaves VAPID: são geradas no servidor na primeira utilização e ficam em `server_secrets`, acessível só à `service_role`.
 
 ### 3) Email
 
@@ -150,3 +151,14 @@ supabase/migrations/    esquema SQL + RLS + consentimento
 tests/                  testes Node
 .github/workflows/      verificação agendada
 ```
+
+## Notificações no telemóvel (Web Push)
+
+- **Utilizador:** depois de entrar, em “Notificações neste telemóvel”, tocar em **“Ativar notificações neste telemóvel”** e aceitar a permissão. Depois pode enviar uma **notificação de teste** para si próprio.
+- **Pessoa de confiança:** ao aceitar o convite, aparece o mesmo botão. O token para ativar é temporário (30 minutos) e de uso único; se expirar, é preciso um novo convite.
+- **iPhone:** as notificações só funcionam depois de adicionar o site ao ecrã principal e o abrir por esse ícone (iOS 16.4+). Antes de aceitar o convite, convém fazer esse passo.
+- **Android/Chrome:** funciona diretamente no browser, sem instalar.
+- Lembretes vão para as subscrições do utilizador; alertas `contact1`/`contact2` vão para as subscrições do contacto que aceitou. Email, se configurado, é canal adicional. Um evento só fica `sent` se pelo menos um canal enviar; sem canal disponível fica registado no resumo como `skipped_no_channel` e pode enviar mais tarde no mesmo dia se um canal surgir.
+- Subscrições expiradas (404/410 do serviço push) são apagadas automaticamente.
+- Implementação sem dependências: VAPID (RFC 8292) + encriptação aes128gcm (RFC 8291) em `src/web-push.mjs`, validada contra o vetor oficial da RFC nos testes.
+- Limitações: se a pessoa bloquear notificações, trocar de telemóvel/browser ou limpar dados do site, tem de ativar outra vez; notificações podem atrasar ou não ser vistas (não é serviço de emergência).
