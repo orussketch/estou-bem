@@ -28,28 +28,33 @@
         <strong>Modo demonstração:</strong> os dados ficam apenas neste telemóvel/browser e
         <strong>não são enviados alertas reais</strong>. Serve para testar sem contas nem custos.
       </div>
-      <div id="invitePanel" class="notice hidden"></div>
     </section>
 
     <section class="card" aria-labelledby="accountTitle">
       <h2 id="accountTitle">Conta</h2>
-      <p id="accountText">Na demonstração não precisas de conta. Na versão publicada, a entrada é por link enviado para o email, sem palavra-passe.</p>
+      <p id="accountText">Na demonstração não precisas de conta. Na versão publicada, crias conta ou entras com um link enviado para o teu email, sem palavra-passe. É também na tua conta que aceitas ser pessoa de confiança de alguém.</p>
       <form id="loginForm" class="inline-form hidden">
         <label>Email <input id="loginEmail" type="email" autocomplete="email" required></label>
-        <button type="submit">Enviar link de entrada</button>
+        <button type="submit">Criar conta / entrar</button>
       </form>
       <button id="logoutButton" class="secondary hidden" type="button">Terminar sessão</button>
     </section>
 
     <section class="card" aria-labelledby="notificationsTitle">
       <h2 id="notificationsTitle">Notificações neste telemóvel</h2>
-      <p>Ativa para receberes os lembretes de confirmação neste telemóvel. As tuas pessoas de confiança também podem ativar notificações quando aceitarem o convite.</p>
+      <p>Ativa na tua conta para receberes neste telemóvel os teus lembretes e, se fores pessoa de confiança de alguém, os avisos dessa pessoa.</p>
       <p id="pushStatus" class="muted" role="status" aria-live="polite">A verificar se este telemóvel aceita notificações…</p>
       <div class="button-row">
         <button id="enablePushButton" type="button">Ativar notificações neste telemóvel</button>
         <button id="testPushButton" class="secondary hidden" type="button">Enviar notificação de teste</button>
       </div>
       <p class="muted">No iPhone: primeiro adiciona o «Estou bem» ao ecrã principal (botão Partilhar → “Adicionar ao ecrã principal”), abre-o por esse ícone e só depois ativa as notificações.</p>
+    </section>
+
+    <section id="trustRequestsCard" class="card hidden" aria-labelledby="trustRequestsTitle">
+      <h2 id="trustRequestsTitle">Pedidos para seres pessoa de confiança</h2>
+      <p>Alguém escolheu-te para receberes um aviso discreto se não confirmar que está bem. Só recebes avisos se aceitares, e podes deixar de ser pessoa de confiança quando quiseres.</p>
+      <div id="trustRequestsList" class="list"></div>
     </section>
 
     <section class="card" aria-labelledby="settingsTitle">
@@ -77,7 +82,7 @@
 
     <section class="card" aria-labelledby="contactsTitle">
       <h2 id="contactsTitle">Pessoas de confiança</h2>
-      <p>Até duas pessoas, por ordem. Ninguém recebe alertas sem aceitar o convite.</p>
+      <p>Até duas pessoas, por ordem. Adiciona o nome e o email de cada uma: diz à pessoa para criar conta com esse email; o pedido aparece na conta dela para aceitar ou recusar. Ninguém recebe alertas sem aceitar.</p>
       <div id="contactsList" class="list"></div>
       <form id="contactForm" class="grid">
         <label>Nome <input id="contactName" required maxlength="80"></label>
@@ -85,9 +90,9 @@
         <label>Ordem
           <select id="contactPriority"><option value="1">1.ª pessoa</option><option value="2">2.ª pessoa</option></select>
         </label>
-        <button type="submit">Adicionar e preparar convite</button>
+        <button type="submit">Adicionar pessoa</button>
       </form>
-      <p id="inviteOutput" class="invite" aria-live="polite"></p>
+      <p id="contactOutput" aria-live="polite"></p>
     </section>
 
     <section class="card" aria-labelledby="historyTitle">
@@ -100,7 +105,7 @@
       <ol>
         <li>Todos os dias tocas em <strong>“Estou bem”</strong>.</li>
         <li>Se faltar a confirmação, primeiro recebes lembretes.</li>
-        <li>Depois da tolerância, a 1.ª pessoa de confiança recebe um aviso discreto.</li>
+        <li>Depois da tolerância, a 1.ª pessoa de confiança que aceitou na conta dela recebe um aviso discreto.</li>
         <li>Se continuar sem resposta, entra a 2.ª pessoa.</li>
       </ol>
       <p><strong>Não é um serviço de emergência.</strong> Em emergência, liga <a href="tel:112">112</a>.</p>

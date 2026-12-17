@@ -84,7 +84,7 @@ function loadDemo(){
   catch { return defaultState(); }
 }
 function defaultState(){
-  return { profile:{display_name:'',deadline:'11:00',reminder_minutes:60,grace_minutes:60,paused_until:''}, checkins:[], contacts:[] };
+  return { profile:{display_name:'',deadline:'11:00',reminder_minutes:60,grace_minutes:60,paused_until:''}, checkins:[], contacts:[], trustRequests:[] };
 }
 function saveDemo(){ if(!realMode) localStorage.setItem('estou-bem-demo', JSON.stringify(state)); }
 
@@ -111,12 +111,19 @@ async function loadReal(){
   const uid=session.user.id;
   let profiles=await api(`/rest/v1/profiles?id=eq.${uid}&select=*`);
   if(!profiles.length){
-    profiles=await api('/rest/v1/profiles',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({id:uid})});
+    profiles=await api('/rest/v1/profiles',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({id:uid,email:session.user.email||null})});
   }
   const p=profiles[0];
   state.profile={display_name:p.display_name||'',deadline:String(p.deadline_time||'11:00').slice(0,5),reminder_minutes:p.reminder_minutes,grace_minutes:p.grace_minutes,paused_until:p.paused_until||''};
   state.checkins=await api(`/rest/v1/checkins?user_id=eq.${uid}&select=local_date,checked_at&order=local_date.desc&limit=30`);
-  state.contacts=await api(`/rest/v1/contacts?user_id=eq.${uid}&select=id,name,email,priority,consent_status&order=priority.asc`);
+  try{
+    state.contacts=await api(`/rest/v1/contacts?user_id=eq.${uid}&select=id,name,email,priority,consent_status,contact_user_id&order=priority.asc`);
+  }catch{ // migration 004 ainda não executada
+    state.contacts=await api(`/rest/v1/contacts?user_id=eq.${uid}&select=id,name,email,priority,consent_status&order=priority.asc`);
+  }
+  // Pedidos para eu ser pessoa de confiança (também reclama pedidos pelo meu email).
+  try{ state.trustRequests=await api('/rest/v1/rpc/list_trust_requests',{method:'POST',body:'{}'})||[]; }
+  catch{ state.trustRequests=[]; }
 }
 
 function statusInfo(){
@@ -145,13 +152,45 @@ function render(){
   $('displayName').value=state.profile.display_name||'';$('deadline').value=state.profile.deadline;
   $('reminderMinutes').value=state.profile.reminder_minutes;$('graceMinutes').value=state.profile.grace_minutes;
   $('pausedUntil').value=state.profile.paused_until||'';
-  $('contactsList').innerHTML=state.contacts.length?state.contacts.map(c=>`<div class="item"><div><strong>${c.priority}.ª — ${esc(c.name)}</strong><br><span class="muted">${esc(c.email)}</span></div><span class="pill">${consentLabel(c.consent_status)}</span>${['pending','declined'].includes(c.consent_status)?`<button class="secondary" data-new-invite="${esc(c.id)}" type="button">Gerar novo convite</button>`:''}<button class="danger" data-remove="${esc(c.id)}" type="button">Remover</button></div>`).join(''):'<p class="muted">Ainda não há pessoas de confiança.</p>';
+  $('contactsList').innerHTML=state.contacts.length?state.contacts.map(c=>`<div class="item"><div><strong>${c.priority}.ª — ${esc(c.name)}</strong><br><span class="muted">${esc(c.email)}</span></div><span class="pill">${consentLabel(c)}</span><button class="danger" data-remove="${esc(c.id)}" type="button">Remover</button></div>`).join(''):'<p class="muted">Ainda não há pessoas de confiança.</p>';
   document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>removeContact(b.dataset.remove));
-  document.querySelectorAll('[data-new-invite]').forEach(b=>b.onclick=()=>regenerateInvite(b.dataset.newInvite,b));
+  renderTrustRequests();
   $('historyList').innerHTML=state.checkins.length?state.checkins.slice(0,14).map(c=>`<div class="item"><span>${esc(c.local_date)}</span><span class="pill">confirmado</span></div>`).join(''):'<p class="muted">Ainda não há confirmações registadas.</p>';
   if(typeof refreshPushUI==='function')refreshPushUI();
 }
-const consentLabel=s=>({pending:'convite pendente',accepted:'aceitou',declined:'recusou',revoked:'revogado'}[s]||s);
+const consentLabel=c=>{
+  if(c.consent_status==='pending')return c.contact_user_id?'à espera que aceite':'à espera que crie conta';
+  return {accepted:'aceitou',declined:'recusou',revoked:'deixou de aceitar'}[c.consent_status]||c.consent_status;
+};
+function renderTrustRequests(){
+  const card=$('trustRequestsCard'),list=$('trustRequestsList');
+  if(!card||!list)return;
+  const requests=realMode&&session?(state.trustRequests||[]):[];
+  card.classList.toggle('hidden',!requests.length);
+  list.innerHTML=requests.map(r=>r.consent_status==='pending'
+    ?`<div class="item"><div><strong>${esc(r.requester_name)}</strong> pediu-te para seres pessoa de confiança.<br><span class="muted">Se faltar a confirmação diária, recebes um aviso discreto. Só recebes avisos se aceitares.</span></div><div class="button-row"><button data-trust-accept="${esc(r.id)}" type="button">Aceitar</button><button class="secondary" data-trust-decline="${esc(r.id)}" type="button">Recusar</button></div></div>`
+    :`<div class="item"><div>És pessoa de confiança de <strong>${esc(r.requester_name)}</strong>.<br><span class="muted">Ativa as notificações acima para receberes os avisos neste telemóvel.</span></div><button class="danger" data-trust-remove="${esc(r.id)}" type="button">Deixar de ser pessoa de confiança</button></div>`
+  ).join('');
+  document.querySelectorAll('[data-trust-accept]').forEach(b=>b.onclick=()=>respondTrustRequest(b.dataset.trustAccept,true));
+  document.querySelectorAll('[data-trust-decline]').forEach(b=>b.onclick=()=>respondTrustRequest(b.dataset.trustDecline,false));
+  document.querySelectorAll('[data-trust-remove]').forEach(b=>b.onclick=()=>removeTrustRequest(b.dataset.trustRemove));
+}
+async function respondTrustRequest(id,accepted){
+  try{
+    const result=await api('/rest/v1/rpc/respond_trust_request',{method:'POST',body:JSON.stringify({request_id:id,accepted})});
+    if(result?.ok===false)throw new Error('Este pedido já não está pendente.');
+    await loadReal();render();
+    alert(accepted?'Obrigado. Aceitaste ser pessoa de confiança. Ativa as notificações neste telemóvel para receberes os avisos.':'Pedido recusado. Não receberás avisos.');
+  }catch(e){alert(e.message);render();}
+}
+async function removeTrustRequest(id){
+  if(!confirm('Deixar de ser pessoa de confiança? Deixas de receber estes avisos.'))return;
+  try{
+    const result=await api('/rest/v1/rpc/remove_trust_request',{method:'POST',body:JSON.stringify({request_id:id})});
+    if(result?.ok===false)throw new Error('Não foi possível remover. Tenta outra vez.');
+    await loadReal();render();
+  }catch(e){alert(e.message);render();}
+}
 
 $('checkinButton').onclick=async()=>{
   const today=todayLocal();
@@ -179,57 +218,23 @@ $('settingsForm').onsubmit=async e=>{
   }catch(err){alert(err.message)}
 };
 
-function randomToken(){const a=new Uint8Array(32);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,'0')).join('')}
-async function sha256(text){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-
 $('contactForm').onsubmit=async e=>{
   e.preventDefault();
-  const contact={id:crypto.randomUUID(),name:$('contactName').value.trim(),email:$('contactEmail').value.trim(),priority:Number($('contactPriority').value),consent_status:'pending'};
+  const contact={id:crypto.randomUUID(),name:$('contactName').value.trim(),email:$('contactEmail').value.trim().toLowerCase(),priority:Number($('contactPriority').value),consent_status:'pending',contact_user_id:null};
   if(state.contacts.some(c=>c.priority===contact.priority)) return alert('Já existe uma pessoa nessa posição. Remove-a primeiro.');
-  const token=randomToken(); const inviteUrl=`${location.origin}${location.pathname}?invite=${token}`;
+  if(state.contacts.some(c=>String(c.email).trim().toLowerCase()===contact.email)) return alert('Essa pessoa já está na tua lista.');
+  if(realMode&&session?.user?.email&&session.user.email.trim().toLowerCase()===contact.email) return alert('Não podes ser a tua própria pessoa de confiança com o mesmo email. Usa o email da outra pessoa.');
   try{
     if(realMode){
       if(!session) return alert('Entra primeiro com o teu email.');
-      await api('/rest/v1/contacts',{method:'POST',body:JSON.stringify({user_id:session.user.id,name:contact.name,email:contact.email,priority:contact.priority,consent_token_hash:await sha256(token)})});
+      await api('/rest/v1/contacts',{method:'POST',body:JSON.stringify({user_id:session.user.id,name:contact.name,email:contact.email,priority:contact.priority})});
       await loadReal();
     }else{state.contacts.push(contact);state.contacts.sort((a,b)=>a.priority-b.priority);saveDemo();}
     e.target.reset();render();
-    await showInvite(inviteUrl);
+    $('contactOutput').innerHTML=`<strong>Pedido guardado.</strong> Diz à pessoa para criar conta com este email; o pedido aparece na conta dela.${realMode?'':' Na demonstração, nada é enviado.'}`;
+    $('contactOutput').scrollIntoView({behavior:'smooth',block:'nearest'});
   }catch(err){alert(err.message)}
 };
-
-async function showInvite(inviteUrl){
-  let copied=false;
-  try{await navigator.clipboard.writeText(inviteUrl);copied=true;}catch{}
-  $('inviteOutput').innerHTML=`<strong>Convite para enviares tu:</strong><br><a href="${esc(inviteUrl)}">${esc(inviteUrl)}</a><br><span class="muted">${copied?'Link copiado. ':''}A pessoa só recebe alertas depois de abrir o link e aceitar.${realMode?'':' Na demonstração, o link é apenas ilustrativo.'}</span>`;
-  $('inviteOutput').scrollIntoView({behavior:'smooth',block:'nearest'});
-}
-async function regenerateInvite(id,button){
-  const contact=state.contacts.find(c=>String(c.id)===String(id));
-  if(!contact)return;
-  if(button)button.disabled=true;
-  const token=randomToken();
-  const inviteUrl=`${location.origin}${location.pathname}?invite=${token}`;
-  try{
-    if(realMode){
-      if(!session)throw new Error('Entra primeiro com o teu email.');
-      const updated=await api(`/rest/v1/contacts?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.user.id)}`,{
-        method:'PATCH',
-        headers:{Prefer:'return=representation'},
-        body:JSON.stringify({consent_token_hash:await sha256(token),consent_status:'pending'})
-      });
-      if(!Array.isArray(updated)||updated.length!==1)throw new Error('Não foi possível gerar um novo convite para esta pessoa.');
-      await loadReal();
-    }else{
-      contact.consent_status='pending';saveDemo();
-    }
-    render();
-    await showInvite(inviteUrl);
-  }catch(e){
-    alert(/sessão expirou|Entra primeiro/.test(e.message)?e.message:'Não foi possível gerar um novo convite. Verifica a ligação e tenta outra vez.');
-    render();
-  }
-}
 
 async function removeContact(id){
   const contact=state.contacts.find(c=>String(c.id)===String(id));
@@ -287,13 +292,13 @@ async function currentSubscription(){
   const reg=await navigator.serviceWorker.ready;
   return reg.pushManager.getSubscription();
 }
-async function enablePush(kind,pushToken=null){
+async function enablePush(){
   if(!realMode)throw new Error('Na demonstração não há notificações reais.');
   if(!pushSupported()){
     if(isIOS()&&!isStandalone())throw new Error('No iPhone, adiciona primeiro o «Estou bem» ao ecrã principal e abre-o por esse ícone.');
     throw new Error('Este browser não aceita notificações. Tenta no Chrome (Android) ou adiciona ao ecrã principal (iPhone).');
   }
-  if(kind==='user'&&!session)throw new Error('Entra primeiro com o teu email.');
+  if(!session)throw new Error('Entra primeiro com o teu email.');
   const permission=await Notification.requestPermission();
   if(permission!=='granted')throw new Error('As notificações ficaram bloqueadas. Podes permiti-las nas definições do browser/telemóvel.');
   const keyRes=await fetch('/.netlify/functions/push?action=public-key');
@@ -308,8 +313,7 @@ async function enablePush(kind,pushToken=null){
     if(old)await old.unsubscribe();
     subscription=await reg.pushManager.subscribe(options);
   }
-  if(kind==='contact')await pushApi({action:'subscribe-contact',pushToken,subscription:subscription.toJSON()});
-  else await pushApi({action:'subscribe-user',subscription:subscription.toJSON()},true);
+  await pushApi({action:'subscribe-user',subscription:subscription.toJSON()},true);
   return subscription;
 }
 let pushUiBusy=false;
@@ -344,7 +348,7 @@ async function refreshPushUI(){
 }
 $('enablePushButton').onclick=async()=>{
   pushUiBusy=true;$('enablePushButton').disabled=true;$('pushStatus').textContent='A ativar… aceita o pedido de permissão do telemóvel.';
-  try{await enablePush('user');$('pushStatus').textContent='Notificações ativas neste telemóvel. Envia um teste para confirmares.';}
+  try{await enablePush();$('pushStatus').textContent='Notificações ativas neste telemóvel. Envia um teste para confirmares.';}
   catch(e){$('pushStatus').textContent=e.message}
   pushUiBusy=false;refreshPushUI();
 };
@@ -355,38 +359,5 @@ $('testPushButton').onclick=async()=>{
   $('testPushButton').disabled=false;
 };
 
-async function handleInvite(){
-  const token=new URLSearchParams(location.search).get('invite'); if(!token)return;
-  const panel=$('invitePanel');panel.classList.remove('hidden');
-  panel.innerHTML=`<strong>Convite de pessoa de confiança</strong><p>Alguém quer que recebas um aviso discreto se não confirmar que está bem. Só recebes avisos se aceitares. Podes pedir para seres removido/a a qualquer momento.</p>${isIOS()&&!isStandalone()?'<p><strong>iPhone:</strong> antes de aceitares, adiciona o «Estou bem» ao ecrã principal (Partilhar → “Adicionar ao ecrã principal”), abre-o por esse ícone e volta a abrir este convite. Só assim consegues ativar as notificações.</p>':''}<button id="acceptInvite" type="button">Aceito receber avisos</button> <button id="declineInvite" class="secondary" type="button">Não aceito</button>`;
-  const answer=async accepted=>{
-    if(!realMode){panel.innerHTML='<strong>Demonstração:</strong> nenhum consentimento foi registado e nenhum alerta real será enviado.';return;}
-    try{
-      const result=await api('/rest/v1/rpc/respond_contact_invite',{method:'POST',body:JSON.stringify({invite_token:token,accepted})});
-      history.replaceState(null,'',location.pathname);
-      if(result?.ok===false){panel.innerHTML='<strong>Este convite já foi usado ou já não é válido.</strong> Pede um novo convite a quem te convidou.';return;}
-      if(!accepted){panel.innerHTML='<strong>Convite recusado.</strong> Não receberás avisos.';return;}
-      const pushToken=result?.push_token;
-      panel.innerHTML=`<strong>Obrigado.</strong> Aceitaste receber avisos.
-        <p>Para receberes os avisos neste telemóvel, ativa as notificações agora${pushToken?' (o botão funciona durante 30 minutos)':''}. No iPhone, adiciona primeiro o «Estou bem» ao ecrã principal e abre-o por esse ícone.</p>
-        <div class="button-row"><button id="enableContactPush" type="button">Ativar notificações neste telemóvel</button></div>
-        <p id="contactPushStatus" class="muted" role="status" aria-live="polite"></p>`;
-      $('enableContactPush').onclick=async()=>{
-        $('enableContactPush').disabled=true;
-        $('contactPushStatus').textContent='A ativar… aceita o pedido de permissão do telemóvel.';
-        try{
-          await enablePush('contact',pushToken);
-          panel.innerHTML='<strong>Obrigado.</strong> Aceitaste receber avisos e as notificações estão ativas neste telemóvel.';
-        }catch(e){
-          $('contactPushStatus').textContent=e.message;
-          $('enableContactPush').disabled=false;
-        }
-      };
-    }
-    catch(e){panel.textContent=e.message}
-  };
-  $('acceptInvite').onclick=()=>answer(true);$('declineInvite').onclick=()=>answer(false);
-}
-
-(async()=>{try{await handleAuthCallback();await ensureFreshSession();await loadReal();}catch(e){console.error(e)}render();handleInvite();setInterval(async()=>{await ensureFreshSession();render();},60000);})();
+(async()=>{try{await handleAuthCallback();await ensureFreshSession();await loadReal();}catch(e){console.error(e)}if(new URLSearchParams(location.search).has('invite'))history.replaceState(null,'',location.pathname);render();setInterval(async()=>{await ensureFreshSession();render();},60000);})();
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
