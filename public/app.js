@@ -7,7 +7,77 @@ const toMin = v => { const [h,m]=String(v||'11:00').split(':').map(Number); retu
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let state = loadDemo();
-let session = JSON.parse(localStorage.getItem('estou-bem-session') || 'null');
+let session = loadSession();
+let refreshPromise = null;
+
+function loadSession(){
+  try { return JSON.parse(localStorage.getItem('estou-bem-session') || 'null'); }
+  catch { return null; }
+}
+function saveSession(){
+  if(session) localStorage.setItem('estou-bem-session', JSON.stringify(session));
+  else localStorage.removeItem('estou-bem-session');
+}
+function clearSession(){
+  session=null;
+  localStorage.removeItem('estou-bem-session');
+}
+function sessionExpiresAt(){
+  if(!session) return null;
+  if(session.expires_at) return Number(session.expires_at);
+  try{
+    const payload=JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+    return payload.exp ? Number(payload.exp) : null;
+  }catch{ return null; }
+}
+function friendlyError(data,status){
+  const raw=String(data?.msg||data?.message||data?.error_description||data?.error||'');
+  if(/email rate limit|over_email_send_rate_limit|rate limit.*email/i.test(raw))
+    return 'Foram pedidos demasiados links de entrada. Espera cerca de uma hora e usa o último link recebido no teu email.';
+  if(status===401)
+    return 'A tua sessão expirou. Entra outra vez com um link enviado para o teu email.';
+  return raw||`Erro ${status}`;
+}
+async function refreshSession(){
+  if(!realMode||!session?.refresh_token) return false;
+  if(refreshPromise) return refreshPromise;
+  refreshPromise=(async()=>{
+    try{
+      const res=await fetch(`${cfg.supabaseUrl.replace(/\/$/,'')}/auth/v1/token?grant_type=refresh_token`,{
+        method:'POST',
+        headers:{apikey:cfg.supabaseAnonKey,'Content-Type':'application/json'},
+        body:JSON.stringify({refresh_token:session.refresh_token})
+      });
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||!data?.access_token) throw new Error(friendlyError(data,res.status));
+      session={
+        ...session,
+        access_token:data.access_token,
+        refresh_token:data.refresh_token||session.refresh_token,
+        expires_at:data.expires_at||(data.expires_in?Math.floor(Date.now()/1000)+Number(data.expires_in):null),
+        user:data.user||session.user
+      };
+      saveSession();
+      return true;
+    }catch{
+      clearSession();
+      return false;
+    }finally{
+      refreshPromise=null;
+    }
+  })();
+  return refreshPromise;
+}
+async function ensureFreshSession(){
+  if(!session) return false;
+  const expiresAt=sessionExpiresAt();
+  if(expiresAt && expiresAt<=Math.floor(Date.now()/1000)+60){
+    if(session.refresh_token) return refreshSession();
+    clearSession();
+    return false;
+  }
+  return true;
+}
 
 function loadDemo(){
   try { return JSON.parse(localStorage.getItem('estou-bem-demo')) || defaultState(); }
@@ -18,12 +88,21 @@ function defaultState(){
 }
 function saveDemo(){ if(!realMode) localStorage.setItem('estou-bem-demo', JSON.stringify(state)); }
 
-async function api(path, options={}){
+async function api(path, options={}, retry=true){
+  const useAuth=options.auth!==false && !options.headers?.Authorization;
+  if(useAuth && session) await ensureFreshSession();
   const headers={apikey:cfg.supabaseAnonKey,'Content-Type':'application/json',...(options.headers||{})};
-  if(session?.access_token) headers.Authorization=`Bearer ${session.access_token}`;
-  const res=await fetch(`${cfg.supabaseUrl.replace(/\/$/,'')}${path}`,{...options,headers});
+  if(useAuth && session?.access_token) headers.Authorization=`Bearer ${session.access_token}`;
+  const {auth:_auth,...fetchOptions}=options;
+  const res=await fetch(`${cfg.supabaseUrl.replace(/\/$/,'')}${path}`,{...fetchOptions,headers});
   const text=await res.text(); let data=null; try{data=text?JSON.parse(text):null}catch{data=text}
-  if(!res.ok) throw new Error(data?.msg||data?.message||`Erro ${res.status}`);
+  if(res.status===401 && useAuth && retry && session?.refresh_token){
+    if(await refreshSession()) return api(path,options,false);
+  }
+  if(!res.ok){
+    if(res.status===401 && useAuth) clearSession();
+    throw new Error(friendlyError(data,res.status));
+  }
   return data;
 }
 
@@ -119,27 +198,37 @@ $('contactForm').onsubmit=async e=>{
 };
 
 async function removeContact(id){
+  const contact=state.contacts.find(c=>String(c.id)===String(id));
+  if(!confirm(`Remover ${contact?.name||'esta pessoa'} das pessoas de confiança?`)) return;
   try{
-    if(realMode) await api(`/rest/v1/contacts?id=eq.${id}`,{method:'DELETE'});
-    state.contacts=state.contacts.filter(c=>String(c.id)!==String(id));saveDemo();render();
-  }catch(e){alert(e.message)}
+    if(realMode){
+      await api(`/rest/v1/contacts?id=eq.${id}`,{method:'DELETE'});
+      await loadReal();
+    }else{
+      state.contacts=state.contacts.filter(c=>String(c.id)!==String(id));saveDemo();
+    }
+    render();
+  }catch(e){alert(e.message);render();}
 }
 
 $('loginForm').onsubmit=async e=>{
   e.preventDefault();
   try{
-    await api('/auth/v1/otp',{method:'POST',body:JSON.stringify({email:$('loginEmail').value.trim(),create_user:true,options:{email_redirect_to:location.href.split('#')[0]}})});
+    await api('/auth/v1/otp',{method:'POST',auth:false,body:JSON.stringify({email:$('loginEmail').value.trim(),create_user:true,options:{email_redirect_to:location.href.split('#')[0]}})});
     alert('Enviámos um link de entrada para o teu email.');
   }catch(err){alert(err.message)}
 };
-$('logoutButton').onclick=()=>{session=null;localStorage.removeItem('estou-bem-session');state=defaultState();render()};
+$('logoutButton').onclick=()=>{clearSession();state=defaultState();render()};
 
 async function handleAuthCallback(){
   if(!realMode||!location.hash.includes('access_token'))return;
   const p=new URLSearchParams(location.hash.slice(1));
   const access_token=p.get('access_token');
+  const refresh_token=p.get('refresh_token');
+  const expires_in=Number(p.get('expires_in')||0);
+  const expires_at=Number(p.get('expires_at')||0)||(expires_in?Math.floor(Date.now()/1000)+expires_in:null);
   const user=await api('/auth/v1/user',{headers:{Authorization:`Bearer ${access_token}`}});
-  session={access_token,user};localStorage.setItem('estou-bem-session',JSON.stringify(session));
+  session={access_token,refresh_token,expires_at,user};saveSession();
   history.replaceState(null,'',location.pathname+location.search);
 }
 const pushSupported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
@@ -147,12 +236,16 @@ const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platfor
 const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const urlBase64ToUint8Array=s=>{const pad='='.repeat((4-s.length%4)%4);const raw=atob((s+pad).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))};
 
-async function pushApi(body,auth=false){
+async function pushApi(body,auth=false,retry=true){
+  if(auth&&session)await ensureFreshSession();
   const headers={'Content-Type':'application/json'};
   if(auth&&session?.access_token)headers.Authorization=`Bearer ${session.access_token}`;
   const res=await fetch('/.netlify/functions/push',{method:'POST',headers,body:JSON.stringify(body)});
   const data=await res.json().catch(()=>null);
-  if(!res.ok||!data?.ok)throw new Error(data?.error||'Não foi possível ligar as notificações. Tenta outra vez.');
+  if(res.status===401&&auth&&retry&&session?.refresh_token&&await refreshSession())
+    return pushApi(body,auth,false);
+  if(res.status===401&&auth)clearSession();
+  if(!res.ok||!data?.ok)throw new Error(res.status===401&&auth?'A tua sessão expirou. Entra outra vez com um link enviado para o teu email.':(data?.error||'Não foi possível ligar as notificações. Tenta outra vez.'));
   return data;
 }
 async function currentSubscription(){
@@ -261,5 +354,5 @@ async function handleInvite(){
   $('acceptInvite').onclick=()=>answer(true);$('declineInvite').onclick=()=>answer(false);
 }
 
-(async()=>{try{await handleAuthCallback();await loadReal();}catch(e){console.error(e)}render();handleInvite();setInterval(render,60000);})();
+(async()=>{try{await handleAuthCallback();await ensureFreshSession();await loadReal();}catch(e){console.error(e)}render();handleInvite();setInterval(async()=>{await ensureFreshSession();render();},60000);})();
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
