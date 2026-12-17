@@ -2,7 +2,7 @@ import { computeState, dueStages, alertMessage } from './escalation.mjs';
 
 const env = process.env;
 const configured = Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
-const emailConfigured = Boolean(env.RESEND_API_KEY && env.ALERT_FROM_EMAIL);
+const emailConfigured = Boolean(env.ALERT_FROM_EMAIL && ((env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY) || env.BREVO_API_KEY || env.RESEND_API_KEY));
 
 async function sb(path, options = {}) {
   const res = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}${path}`, {
@@ -23,13 +23,44 @@ async function sb(path, options = {}) {
 
 async function sendEmail(to, subject, text) {
   if (!emailConfigured) return { status: 'dry_run', detail: 'Email não configurado; nada foi enviado.' };
+  if (env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY) {
+    const auth = Buffer.from(`${env.MAILJET_API_KEY}:${env.MAILJET_SECRET_KEY}`).toString('base64');
+    const res = await fetch('https://api.mailjet.com/v3.1/send', {
+      method: 'POST',
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        Messages: [{
+          From: { Email: env.ALERT_FROM_EMAIL, Name: env.ALERT_FROM_NAME || 'Estou bem' },
+          To: [{ Email: to }],
+          Subject: subject,
+          TextPart: text
+        }]
+      })
+    });
+    if (!res.ok) throw new Error(`Email ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return { status: 'sent', detail: 'Email aceite pela Mailjet.' };
+  }
+  if (env.BREVO_API_KEY) {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: { name: env.ALERT_FROM_NAME || 'Estou bem', email: env.ALERT_FROM_EMAIL },
+        to: [{ email: to }],
+        subject,
+        textContent: text
+      })
+    });
+    if (!res.ok) throw new Error(`Email ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return { status: 'sent', detail: 'Email aceite pela Brevo.' };
+  }
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: env.ALERT_FROM_EMAIL, to: [to], subject, text })
   });
   if (!res.ok) throw new Error(`Email ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  return { status: 'sent', detail: 'Email aceite pelo fornecedor.' };
+  return { status: 'sent', detail: 'Email aceite pelo Resend.' };
 }
 
 export async function runDeadlineCheck(now = new Date()) {
