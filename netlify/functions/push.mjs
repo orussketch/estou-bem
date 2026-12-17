@@ -1,8 +1,7 @@
 // Endpoint Web Push (Netlify Function): /.netlify/functions/push
 // - GET  ?action=public-key        -> chave pública VAPID (gerada no servidor)
 // - POST {action:'subscribe-user', subscription}    + JWT Supabase válido
-// - POST {action:'subscribe-contact', pushToken, subscription}
-//        token temporário emitido ao aceitar o convite; consumido ao guardar
+//        (cada pessoa ativa notificações na própria conta)
 // - POST {action:'test'}           + JWT; só envia para o próprio utilizador
 // - POST {action:'unsubscribe-user', endpoint}      + JWT
 // A chave privada VAPID nunca sai do servidor.
@@ -55,28 +54,6 @@ export default async (req) => {
     if (text.length > 8192) return json({ ok: false, error: 'Pedido demasiado grande.' }, 413);
     let body;
     try { body = JSON.parse(text); } catch { return json({ ok: false, error: 'JSON inválido.' }, 400); }
-
-    if (body.action === 'subscribe-contact') {
-      const subscription = validateSubscription(body.subscription);
-      const pushToken = String(body.pushToken || '');
-      if (!subscription || !/^[0-9a-f]{64}$/.test(pushToken)) {
-        return json({ ok: false, error: 'Subscrição ou token inválidos.' }, 400);
-      }
-      const saved = await sb('/rest/v1/rpc/save_contact_push_subscription', {
-        method: 'POST',
-        body: JSON.stringify({
-          push_token: pushToken,
-          sub_endpoint: subscription.endpoint,
-          sub_p256dh: subscription.keys.p256dh,
-          sub_auth: subscription.keys.auth,
-          sub_user_agent: null // mínimo de dados: não guardamos user-agent
-        })
-      });
-      if (saved !== true) {
-        return json({ ok: false, error: 'Token expirado ou já usado. Pede um novo convite.' }, 403);
-      }
-      return json({ ok: true });
-    }
 
     // Restantes ações exigem utilizador autenticado.
     const user = await requireUser(req);
